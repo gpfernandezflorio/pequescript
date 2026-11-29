@@ -54,6 +54,16 @@ Peque.Tokens.nodoIdentificador = function(tokens) { // Identificador no (necesar
   });
 };
 
+Peque.Tokens.nodoIdentificadorCompuesto = function(tokens) { // Identificador que puede estar compuesto de otros (por ejemplo, para los parámetros en el nombre de un procedimiento o función)
+  let identificador = tokens.map(x => x.textoOriginal).join(" ");
+  return Mila.AST.nuevoNodo({
+    tipoNodo: "IdentificadorCompuesto",
+    campos: {identificador},
+    hijos: {tokens},
+    textoOriginal: identificador
+  });
+};
+
 Peque.Tokens.grupo = function(clase, contenido) { // Token grupo: un token que representa un agrupamiento de tokens
   return Mila.AST.nuevoNodo({
     tipoNodo: "Grupo",
@@ -103,6 +113,12 @@ Peque.Tokens.recursivo = function(clase) { // No terminal genérico
 
 Peque.Tokens.tokenIdentificador = function() {
   return Mila.AST.nuevoToken("Identificador");
+};
+
+// Ídem, con uno compuesto
+
+Peque.Tokens.tokenIdentificadorCompuesto = function() {
+  return Mila.AST.nuevoToken("IdentificadorCompuesto");
 };
 
 // Funciones útiles

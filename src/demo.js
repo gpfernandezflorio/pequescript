@@ -9,6 +9,7 @@ const ts = Peque.Tokens.salto();
 const tiMas = Peque.Tokens.indentarMás();
 const tiMenos = Peque.Tokens.indentarMenos();
 const tid = Peque.Tokens.tokenIdentificador();
+const tidC = Peque.Tokens.tokenIdentificadorCompuesto();
 
 const o = Peque.Tokens.disyunción;
 const opt = Peque.Tokens.opcional;
@@ -30,7 +31,7 @@ Mila.alIniciar(function() {
 
   Demo.parser = Peque.Parser.nuevo(Peque.Parser.nuevaConfiguración(Demo.configuración));
 
-  Demo.textoInicial = "Procedimiento Poner < cantidad a poner > bolitas color < color a poner > acá :\n  Repetir cantidad a poner veces :\n    Poner color a poner\n\n\n\nProcedimiento Poner 3 bolitas color rojo acá :\n  Poner 3 bolitas color rojo acá\n\n\n\nProcedimiento probar algo {\n  Si no ( no hay nada ) y pasa algo {\n    hacer una\n      cosa\n      maravillosa\n  } Si no {\n    hacer otra\n    cosa\n  }\n}\nProcedimiento otra cosa {\n  Repetir 3 veces {\n    no hacer ( nada\n    de nada )\n  }\n  Hacer 10 veces {\n    una cosa\n  }\n}\n\n\nProcedimiento Hacer < cantidad > veces [ una accíon ] {\n  Repetir cantidad veces :\n    una acción\n}";
+  Demo.textoInicial = "Procedimiento Poner < cantidad a poner > bolitas color < color a poner > acá :\n  Repetir cantidad a poner veces :\n    Poner color a poner\n\n\n\nProcedimiento Poner 3 bolitas color rojo acá :\n  Poner 3 bolitas color rojo acá\n\n\n\nProcedimiento probar algo {\n  Si no ( no hay nada ) y pasa algo {\n    hacer una\n      cosa\n      maravillosa\n  } Si no {\n    hacer otra\n    cosa\n  }\n}\nProcedimiento otra cosa {\n  Repetir 3 veces {\n    no hacer ( nada\n    de nada )\n  }\n  Hacer 10 veces {\n    una cosa\n  }\n}\n\n\nProcedimiento Hacer < cantidad > veces [ una accíon ] {\n  Repetir cantidad veces :\n    una acción\n}\n\nFunción cantidad de bolitas de color < color a contar > en el tablero {\n  Contar todas las bolitas de color color a contar\n} = doble de 0\n\nFunción doble de < número > = 2 . número";
 
   Demo.areaTexto = Mila.Pantalla.nuevaAreaTexto({texto:Demo.textoInicial});
   Demo.areaSalida = Mila.Pantalla.nuevaAreaTexto();
@@ -159,11 +160,31 @@ Demo.configuración = {
       })
     ],
     DEFINICION: [
-      P([tt("Procedimiento"),tid,tg("COMANDO")],function(tokens) {
+      P([tt("Procedimiento"),tidC,tg("COMANDO")],function(tokens) {
+        let nombre = tokens[1];
+        let parámetros = Peque.Parser.identificadoresRecursivosDeIdentificadorCompuesto(nombre);
         return Mila.AST.nuevoNodo({
           tipoNodo: "DefiniciónProcedimiento",
           campos: {categoríaDefinición:"COMANDO"},
-          hijos: {nombre:tokens[1], cuerpo:tokens[2].contenido()}
+          hijos: {nombre, parámetros, cuerpo:tokens[2].contenido()}
+        });
+      }),
+      P([tt("Función"),tidC,tg("COMANDO"),tt("="),rec("EXPRESIÓN")],function(tokens) {
+        let nombre = tokens[1];
+        let parámetros = Peque.Parser.identificadoresRecursivosDeIdentificadorCompuesto(nombre);
+        return Mila.AST.nuevoNodo({
+          tipoNodo: "DefiniciónFunción",
+          campos: {categoríaDefinición:"EXPRESIÓN"},
+          hijos: {nombre, parámetros, cuerpo:tokens[2].contenido(), resultado:tokens[4]}
+        });
+      }),
+      P([tt("Función"),tidC,tt("="),rec("EXPRESIÓN")],function(tokens) {
+        let nombre = tokens[1];
+        let parámetros = Peque.Parser.identificadoresRecursivosDeIdentificadorCompuesto(nombre);
+        return Mila.AST.nuevoNodo({
+          tipoNodo: "DefiniciónFunción",
+          campos: {categoríaDefinición:"EXPRESIÓN"},
+          hijos: {nombre, parámetros, cuerpo:[], resultado:tokens[3]}
         });
       })
     ]
@@ -173,7 +194,7 @@ Demo.configuración = {
 Demo.Parsear = function() {
   const textoOriginal = Demo.areaTexto.texto();
   const nodos = Demo.parser.parsear(textoOriginal);
-  Demo.areaSalida.CambiarTextoA_(nodos.aTexto());
+  Demo.areaSalida.CambiarTextoA_(nodos.transformados(x => x.aTexto()).join("\n"));
   Demo.AST = nodos;
 };
 
@@ -187,7 +208,11 @@ const s = function(k) {
 
 Demo.strNodo_ = function(nodo) {
   if (nodo.esUnaLista()) {
-    return `${nodo.map(Demo.strNodo_)}`;
+    if (nodo.length == 0) {
+      return "[]";
+    }
+    let nivel = nodo[0].nivel-1;
+    return `[${nodo.map(Demo.strNodo_).join("")}\n${s(nivel)}]`;
   }
   if (nodo.esTokenAtómico()) {
     return Demo.strToken_(nodo);
@@ -201,7 +226,9 @@ Demo.strNodo_ = function(nodo) {
   switch (nodo.tipoNodo) {
     // Nodos del programa
     case "DefiniciónProcedimiento":
-      return `\n${s(nodo.nivel)}Procedimiento\n${s(nodo.nivel)}-Nombre:${Demo.strNodo_(nodo.nombre())}\n${s(nodo.nivel)}-Cuerpo:${Demo.strNodo_(nodo.cuerpo())}`;
+      return `\n${s(nodo.nivel)}Definición de procedimiento\n${s(nodo.nivel)}-Nombre:${Demo.strNodo_(nodo.nombre())}\n${s(nodo.nivel)}-Parámetros:${Demo.strNodo_(nodo.parámetros())}\n${s(nodo.nivel)}-Cuerpo:${Demo.strNodo_(nodo.cuerpo())}`;
+    case "DefiniciónFunción":
+      return `\n${s(nodo.nivel)}Definición de función\n${s(nodo.nivel)}-Nombre:${Demo.strNodo_(nodo.nombre())}\n${s(nodo.nivel)}-Parámetros:${Demo.strNodo_(nodo.parámetros())}\n${s(nodo.nivel)}-Cuerpo:${Demo.strNodo_(nodo.cuerpo())}\n${s(nodo.nivel)}-Resultado:${Demo.strNodo_(nodo.resultado())}`;
     case "AlternativaCondicionalCompuesta":
       return `\n${s(nodo.nivel)}Alternativa Condicional Compuesta\n${s(nodo.nivel)}-Condición:${Demo.strNodo_(nodo.condición())}\n${s(nodo.nivel)}-Rama Positiva:${Demo.strNodo_(nodo.ramaPositiva())}\n${s(nodo.nivel)}-Rama Negativa:${Demo.strNodo_(nodo.ramaNegativa())}`;
     case "AlternativaCondicionalSimple":
@@ -219,6 +246,8 @@ Demo.strNodo_ = function(nodo) {
     case "OperaciónBinariaComparación":
       return `\n${s(nodo.nivel)}${nodo.clase()}${Demo.strNodo_(nodo.izquierdo())}${Demo.strNodo_(nodo.derecho())}`;
     case "Identificador":
+      return `\n${s(nodo.nivel)}${nodo.identificador()}`;
+    case "IdentificadorCompuesto":
       return `\n${s(nodo.nivel)}${nodo.identificador()}`;
     case "LiteralNúmero":
       return `\n${s(nodo.nivel)}Número ${nodo.valor()}`;

@@ -16,6 +16,7 @@ const nIMenos = function() { return Peque.Tokens.atómico(tiMenos); }
 
 const nG = Peque.Tokens.grupo;
 const nID = Peque.Tokens.nodoIdentificador;
+const nIDC = Peque.Tokens.nodoIdentificadorCompuesto;
 
 const TipoToken = Mila.Tipo.O([Mila.Tipo.NodoAST,Mila.Tipo.ListaDe_(Mila.Tipo.NodoAST)]);
 const TipoSeparadorLínea = Mila.Tipo.RegistroCon_({
@@ -424,7 +425,7 @@ Peque.Parser._Parser.prototype._RecogerDefiniciones = function() {
   // Agrego las producciones derivadas de las definiciones
   nodosSoloDefiniciones.conCadaUno(function(nodoDefinción) {
     if (nodoDefinción.sabeResponder_("nombre") && nodoDefinción.sabeResponder_("categoríaDefinición")) {
-      const posibleProducción = esteParser._producciónParaInvocaciónDeDefinición_(nodoDefinción.nombre());
+      const posibleProducción = esteParser._producciónParaInvocaciónDeDefinición_(nodoDefinción.nombre(), nodoDefinción.categoríaDefinición());
       if (posibleProducción.esAlgo()) {
         esteParser.producciones[nodoDefinción.categoríaDefinición()].push(posibleProducción);
       }
@@ -678,6 +679,40 @@ Peque.Parser._Parser.prototype._proximoSeparador = function(tokens, i) {
 };
 
 Peque.Parser._Parser.prototype._línea_AjustadaA_ = function(líneas, inicio, construccion) {
+  const intentoAjusteLínea = {
+    intentos: [],
+    cotas: {}
+  };
+  // TODO: Pensar bien cómo hacer esto para poder parsear la misma línea con distintas cotas.
+  // Por ejemplo, falla en parsear una invocación a una subtarea con 3 parámetros seguidos porque toma los 3 como una única expresión y la hace matchear con el primer argumento.
+  // while (true) {
+    let últimoIntento = this._línea_AjustadaA_Desde_(líneas, inicio, construccion, intentoAjusteLínea);
+  //   if (últimoIntento.esAlgo()) {
+      return últimoIntento;
+  //   }
+  //   this.AvanzarIntento_(intentoAjusteLínea);
+  //   if (intentoAjusteLínea.intentos.esVacia()) {
+  //     return Mila.Nada;
+  //   }
+  // }
+};
+
+Peque.Parser._Parser.prototype.AvanzarIntento_ = function(intentoAjusteLínea) {
+  while (true) {
+    if (intentoAjusteLínea.intentos.esVacia()) { return; }
+    let i = intentoAjusteLínea.intentos.primero();
+    let últimaCota = intentoAjusteLínea.cotas[i];
+    if (últimaCota == 1) {
+      delete intentoAjusteLínea.cotas[i];
+      intentoAjusteLínea.intentos.SacarPrimero()
+    } else {
+      intentoAjusteLínea.cotas[i] --;
+      return;
+    }
+  }
+};
+
+Peque.Parser._Parser.prototype._línea_AjustadaA_Desde_ = function(líneas, inicio, construccion, intentoAjusteLínea) {
   let línea = líneas[inicio];
   let i=0;
   let j=0;
@@ -705,7 +740,17 @@ Peque.Parser._Parser.prototype._línea_AjustadaA_ = function(líneas, inicio, co
         return Mila.Nada;
       }
     } else {
-      let resultadoLíneaPróximo = this.intentoDeAjustarLínea_A_(línea, j, proximo, tokens.sinLosPrimeros_(i+1));
+      let siguientes = tokens.sinLosPrimeros_(i+1);
+      let cota = línea.length;
+      if (intentoAjusteLínea.cotas.defineLaClave_(i)) {
+        cota = intentoAjusteLínea.cotas[i];
+      } else if (cota > 0) {
+        intentoAjusteLínea.intentos.Agregar_AlPrincipio(i);
+        intentoAjusteLínea.cotas[i] = cota;
+      } else {
+        return Mila.Nada;
+      }
+      let resultadoLíneaPróximo = this.intentoDeAjustarLínea_A_(línea, j, proximo, siguientes, cota);
       if (resultadoLíneaPróximo.esAlgo()) {
         i += resultadoLíneaPróximo.i;
         j = resultadoLíneaPróximo.j;
@@ -722,7 +767,7 @@ Peque.Parser._Parser.prototype._línea_AjustadaA_ = function(líneas, inicio, co
   return resultado;
 };
 
-Peque.Parser._Parser.prototype.intentoDeAjustarLínea_A_ = function(línea, j, proximo, siguientes) {
+Peque.Parser._Parser.prototype.intentoDeAjustarLínea_A_ = function(línea, j, proximo, siguientes, cota) {
   let rec;
   let nodos = [línea[j]];
   let nuevaJ = j+1;
@@ -734,9 +779,20 @@ Peque.Parser._Parser.prototype.intentoDeAjustarLínea_A_ = function(línea, j, p
           : Mila.Nada
         ;
       case "Recursivo":
-        return this._resultadoAcumuladoDeAjusteDeLínea(línea, nodos, siguientes, nuevaJ, this._recursión(proximo.contenido));
+        return this._resultadoAcumuladoDeAjusteDeLínea(línea, nodos, siguientes, nuevaJ, this._recursión(proximo.contenido), cota);
       case "Identificador":
-        return this._resultadoAcumuladoDeAjusteDeLínea(línea, nodos, siguientes, nuevaJ, nID);
+        return this._resultadoAcumuladoDeAjusteDeLínea(línea, nodos, siguientes, nuevaJ, nID, cota);
+      case "IdentificadorCompuesto":
+        // Primero lo leo como un identificador común
+        const rec = this._resultadoAcumuladoDeAjusteDeLínea(línea, nodos, siguientes, nuevaJ, nID, cota);
+        const listaRec = rec.n;
+        if (listaRec.length == 0) {
+          return rec;
+        }
+        const nodoIdentificador = listaRec[0];
+        let partes = this._tokens_agrupadosCon_(nodoIdentificador.tokens(), this.iniciadoresIdentificadores);
+        rec.n[0] = nIDC(partes);
+        return rec;
       default:
         return (j < línea.length && Peque.Parser.coincideToken_Con_(proximo, línea[j]))
           ? {i:1, j:j+1, n:[línea[j]]}
@@ -747,17 +803,17 @@ Peque.Parser._Parser.prototype.intentoDeAjustarLínea_A_ = function(línea, j, p
   switch (proximo.clase) {
     case "Pipe":
       for (let nodo of proximo.opciones()) {
-        rec = this.intentoDeAjustarLínea_A_(línea, j, nodo, siguientes);
+        rec = this.intentoDeAjustarLínea_A_(línea, j, nodo, siguientes, cota);
         if (rec.esAlgo()) {
           return rec;
         }
       }
       return Mila.Nada;
     case "Opcional":
-      rec = this.intentoDeAjustarLínea_A_(línea, j, proximo.nodo(), siguientes);
+      rec = this.intentoDeAjustarLínea_A_(línea, j, proximo.nodo(), siguientes, cota);
       return (rec.esAlgo()) ? rec : {i:1, j, n:[]};
     case "Estrella":
-      rec = this.intentoDeAjustarLínea_A_(línea, j, proximo.nodo(), siguientes.cons(proximo));
+      rec = this.intentoDeAjustarLínea_A_(línea, j, proximo.nodo(), siguientes.cons(proximo), cota);
       return (rec.esAlgo()) ? Object.assign(rec, {i:0}) : {i:1, j, n:[]};
     case "Secuencia":
       let v = proximo.contenido();
@@ -766,7 +822,7 @@ Peque.Parser._Parser.prototype.intentoDeAjustarLínea_A_ = function(línea, j, p
       let nuevosSiguientes = v.concatenadaCon_(siguientes);
       while (i<v.length) {
         nuevosSiguientes.SacarPrimero();
-        rec = this.intentoDeAjustarLínea_A_(línea, resultado.j, v[i], nuevosSiguientes);
+        rec = this.intentoDeAjustarLínea_A_(línea, resultado.j, v[i], nuevosSiguientes, cota);
         if (rec.esNada()) {
           return Mila.Nada;
         }
@@ -778,9 +834,9 @@ Peque.Parser._Parser.prototype.intentoDeAjustarLínea_A_ = function(línea, j, p
   }
 };
 
-Peque.Parser._Parser.prototype._resultadoAcumuladoDeAjusteDeLínea = function(línea, nodos, siguientes, j, f) {
+Peque.Parser._Parser.prototype._resultadoAcumuladoDeAjusteDeLínea = function(línea, nodos, siguientes, j, f, cota) {
   let nuevaJ = j;
-  while (nuevaJ < línea.length &&
+  while (nuevaJ < cota &&
     !Peque.Parser.token_ColisionaCon_(línea[nuevaJ], siguientes)
   ) {
     nodos.push(línea[nuevaJ]);
@@ -1129,17 +1185,18 @@ Peque.Parser._Parser.prototype.AgregarProduccion_En_ = function(produccion, cate
   this.producciones[categoria].push(produccion);
 };
 
-Peque.Parser._Parser.prototype._producciónParaInvocaciónDeDefinición_ = function(nodoNombre) {
+Peque.Parser._Parser.prototype._producciónParaInvocaciónDeDefinición_ = function(nodoNombre, categoríaDefinición) {
   Mila.Contrato({
     Propósito:[
       "Describe una producción que permita parsear una invocación a la definición con el nombre dado",
       Mila.Tipo.ProduccionParserPeque
     ],
     Parámetros:[
-      [nodoNombre, Mila.Tipo.NodoAST]
+      [nodoNombre, Mila.Tipo.NodoAST],
+      [categoríaDefinición, Mila.Tipo.Texto]
     ]
   });
-  const tokensNombre = this._tokens_agrupadosCon_(nodoNombre.tokens(), this.iniciadoresIdentificadores);
+  const tokensNombre = nodoNombre.tokens();
   const tokensProducción = [];
   const índicesArgumentos = {};
   let i = 0;
@@ -1160,11 +1217,46 @@ Peque.Parser._Parser.prototype._producciónParaInvocaciónDeDefinición_ = funct
       });
       return Mila.AST.nuevoNodo({
         tipoNodo: "Invocación",
-        campos: {parámetros:índicesArgumentos.clavesDefinidas()},
+        campos: {parámetros:índicesArgumentos.clavesDefinidas(), categoríaDefinición},
         hijos: argumentos.conLaClave_YElValor_("nombre", nodoNombre)
       });
     }
   });
+};
+
+Peque.Parser.identificadoresRecursivosDeIdentificadorCompuesto = function(nodo) {
+  Mila.Contrato({
+    Propósito:[
+      "Describe la lista de identificadores recursivos que componen al identificador dado.",
+      Mila.Tipo.ListaDe_(Mila.Tipo.NodoAST)
+    ],
+    Parámetros:[
+      [nodo, Mila.Tipo.NodoAST]
+    ]
+  });
+  if (nodo.tipoNodo != "IdentificadorCompuesto") {
+    return [];
+  }
+  return nodo.tokens()
+    .losQueCumplen(x => x.tipoNodo == "Grupo")
+    .transformados(Peque.Parser.nodoIdentificadorDesdeNodoGrupo)
+  ;
+};
+
+Peque.Parser.nodoIdentificadorDesdeNodoGrupo = function(nodo) {
+  Mila.Contrato({
+    Propósito:[
+      "Describe un nodo identificador a partir del nodo grupo dado.",
+      Mila.Tipo.NodoAST
+    ],
+    Parámetros:[
+      [nodo, Mila.Tipo.NodoAST]
+    ],
+    Precondiciones: [
+      ["El nodo dado es de tipo Grupo", nodo.tipoNodo == "Grupo"]
+    ]
+  });
+  return Peque.Tokens.nodoIdentificador(nodo.contenido());
 };
 
 const tokenLíneaTrim = function(línea) {
